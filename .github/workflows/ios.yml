@@ -12,6 +12,11 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      - name: Test the background receiver against recorded app traffic
+        timeout-minutes: 10
+        run: |
+          swiftc -O -o /tmp/radiotest ios/App/App/RadioCore.swift test/main.swift
+          (cd test && npm ci && node run.js /tmp/radiotest)
       - run: npx cap sync ios
       - name: Select Xcode 26
         run: |

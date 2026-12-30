@@ -114,14 +114,41 @@
     <h3>الإعدادات</h3>
     <button value="save" hidden></button><!-- Enter = حفظ -->
     <label>اسمك اللي يظهر للناس<input id="myName" maxlength="24" autocomplete="off"></label>
-    <label class="check"><input type="checkbox" id="optFx">صوت راديو على الكلام المستقبَل</label>
-    <label class="check"><input type="checkbox" id="optRoger">صفير نهاية الكلام (Roger)</label>
+
+    <fieldset><legend>الشكل</legend>
+      <span class="muted">لون الجهاز</span><div id="skinPick" class="swatches"></div>
+      <span class="muted">لون الشاشة</span><div id="lcdPick" class="swatches"></div>
+    </fieldset>
+
+    <fieldset><legend>الصوت</legend>
+      <div id="sndPick" class="swatches"></div>
+      <label class="check"><input type="checkbox" id="optFx">صوت راديو على الكلام المستقبَل</label>
+      <label class="check"><input type="checkbox" id="optRoger">صفير نهاية الكلام (Roger)</label>
+    </fieldset>
+
+    <fieldset><legend>طرق الاتصال</legend>
+      <label class="check"><input type="checkbox" id="optNet">الإنترنت (السيرفر الأساسي)</label>
+      <label class="check"><input type="checkbox" id="optBackup">سيرفر احتياطي</label>
+      <label id="lanRow">برج محلي بدون نت — عنوان البرج<input id="lan" dir="ltr" inputmode="url" placeholder="192.168.43.1" autocomplete="off"></label>
+      <div id="towerRow">
+        <label class="check"><input type="checkbox" id="optTower">خلّ هذا الجهاز هو البرج</label>
+        <div id="towerInfo" class="towerinfo"></div>
+      </div>
+      <small id="linkState" class="muted"></small>
+    </fieldset>
+
+    <fieldset id="bgRow"><legend>الخلفية</legend>
+      <label class="check"><input type="checkbox" id="optBg">يبقى شغّال بالخلفية</label>
+      <small id="bgHint" class="muted"></small>
+      <button type="button" id="batteryBtn" class="ghost">لا توقفه عشان البطارية</button>
+    </fieldset>
+
     <details>
       <summary>متقدم</summary>
-      <label>سيرفر التوصيل (لازم يكون نفسه عند الجميع)<input id="broker" dir="ltr" autocomplete="off"></label>
+      <label>سيرفر التوصيل الأساسي<input id="broker" dir="ltr" autocomplete="off"></label>
       <button value="reset" class="ghost">رجّع السيرفر الافتراضي</button>
     </details>
-    <div class="row">
+    <div class="row save">
       <button value="save" class="primary grow">حفظ</button>
       <button value="cancel" class="ghost">إلغاء</button>
     </div>
@@ -159,6 +186,7 @@
 </dialog>
 
 <script src="mqtt.min.js"></script>
+<script src="net.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -2,6 +2,8 @@
 /* لاسلكي: اضغط وتكلّم. الصوت يمر عبر سيرفر MQTT ومشفّر من جهازك للطرف الثاني. */
 (() => {
 const DEFAULT_BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const BACKUP_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+const TOWER_PORT = 8887;
 const ROOT = 'wt1';
 const RATE = 16000;            // Hz
 const CHUNK = RATE / 5;        // 200ms
@@ -53,7 +55,8 @@ async function loadIdentity() {
     saved = { priv: await crypto.subtle.exportKey('jwk', kp.privateKey), pk: b64(new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey))) };
     store.set('id', saved);
   }
-  const priv = await crypto.subtle.importKey('jwk', saved.priv, alg, false, ['deriveKey']);
+  const jwk = { ...saved.priv }; delete jwk.key_ops;
+  const priv = await crypto.subtle.importKey('jwk', jwk, alg, false, ['deriveKey', 'deriveBits']);
   const pkRaw = unb64(saved.pk);
   me = { priv, pkRaw, code: await codeOf(pkRaw) };
 }
@@ -64,6 +67,14 @@ async function keyFor(pkRaw) {
     sharedKeys.set(id, await crypto.subtle.deriveKey({ name: 'ECDH', public: pub }, me.priv, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']));
   }
   return sharedKeys.get(id);
+}
+const rawKeys = new Map();
+async function rawKeyFor(pk) {
+  if (!rawKeys.has(pk)) {
+    const pub = await crypto.subtle.importKey('raw', unb64(pk), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    rawKeys.set(pk, b64(new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, me.priv, 256))));
+  }
+  return rawKeys.get(pk);
 }
 function pack(header, audio) {
   const h = te.encode(JSON.stringify(header));
@@ -88,7 +99,7 @@ async function openDirect(data) {
 async function deriveChannel(freq, pass) {
   const base = await crypto.subtle.importKey('raw', te.encode(freq + '\n' + pass), 'PBKDF2', false, ['deriveBits']);
   const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: te.encode('walkie-v1-channel'), iterations: 150000 }, base, 384));
-  return { freq, pass, topic: `${ROOT}/c/${hex(bits.subarray(32, 48))}`, key: await crypto.subtle.importKey('raw', bits.subarray(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']) };
+  return { freq, pass, raw: b64(bits.subarray(0, 32)), topic: `${ROOT}/c/${hex(bits.subarray(32, 48))}`, key: await crypto.subtle.importKey('raw', bits.subarray(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']) };
 }
 
 /* ---------- ضغط الصوت IMA ADPCM (نفس النتيجة على كل الأجهزة) ---------- */
@@ -153,34 +164,83 @@ function rig() {
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   return (gear = { master, rxIn, noise, hiss: null });
 }
+let stage = null;              // لتسجيل الأصوات للمستقبِل في الخلفية
+function deck() {
+  if (stage) return stage;
+  const g = rig();
+  return { c: ctx, bus: g.master, noise: g.noise };
+}
 function tone(freq, ms, when = 0, level = 0.12, type = 'sine') {
-  const g0 = rig(), c = ctx, o = c.createOscillator(), g = c.createGain(), t = c.currentTime + when, end = t + ms / 1000;
+  const { c, bus } = deck(), o = c.createOscillator(), g = c.createGain(), t = c.currentTime + when, end = t + ms / 1000;
   o.type = type; o.frequency.value = freq;
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + 0.004);
   g.gain.setValueAtTime(level, end - 0.006); g.gain.linearRampToValueAtTime(0, end);
-  o.connect(g); g.connect(g0.master); o.start(t); o.stop(end);
+  o.connect(g); g.connect(bus); o.start(t); o.stop(end);
 }
 function burst(ms, level, when = 0, freq = 1900, q = 0.6) {
-  const g0 = rig(), c = ctx, src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+  const { c, bus, noise } = deck(), src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
   const t = c.currentTime + when, end = t + ms / 1000;
-  src.buffer = g0.noise; src.loop = true; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+  src.buffer = noise; src.loop = true; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
   g.gain.setValueAtTime(level, t); g.gain.setValueAtTime(level * 0.8, end - 0.012); g.gain.linearRampToValueAtTime(0, end);
-  src.connect(f); f.connect(g); g.connect(g0.master); src.start(t, Math.random() * 0.5); src.stop(end);
+  src.connect(f); f.connect(g); g.connect(bus); src.start(t, Math.random() * 0.5); src.stop(end);
 }
 const click = (when = 0) => { burst(9, 0.5, when, 3200, 1); tone(150, 24, when, 0.25, 'triangle'); };
+const roger = () => store.get('roger', true);
+/* أشكال الصوت */
+const PACKS = {
+  classic: { name: 'كلاسيك',
+    keyDown() { click(); burst(70, 0.22, 0.012); tone(1750, 45, 0.09, 0.09, 'square'); },
+    keyUp() { click(); burst(170, 0.32, 0.015); click(0.19); },
+    rxOpen() { burst(110, 0.3); },
+    rxClose(w) {
+      if (roger()) { tone(1250, 70, w, 0.08, 'square'); tone(1660, 90, w + 0.08, 0.08, 'square'); }
+      burst(210, 0.4, w + (roger() ? 0.19 : 0), 2100); click(w + (roger() ? 0.4 : 0.21));
+    } },
+  tactical: { name: 'أمني',
+    keyDown() { click(); for (let i = 0; i < 3; i++) tone(1800, 28, 0.02 + i * 0.05, 0.1, 'square'); },
+    keyUp() { click(); tone(900, 55, 0.03, 0.09, 'square'); burst(90, 0.25, 0.09, 2600); },
+    rxOpen() { click(); burst(60, 0.22, 0.01, 2600); },
+    rxClose(w) { if (roger()) tone(2100, 120, w, 0.09, 'square'); burst(120, 0.34, w + (roger() ? 0.13 : 0), 2600); click(w + (roger() ? 0.26 : 0.13)); } },
+  old: { name: 'راديو قديم',
+    keyDown() { click(); burst(160, 0.45, 0.012, 1200, 0.4); },
+    keyUp() { click(); burst(380, 0.5, 0.015, 1200, 0.4); click(0.4); },
+    rxOpen() { burst(240, 0.45, 0, 1100, 0.4); },
+    rxClose(w) {
+      if (roger()) tone(1000, 220, w, 0.09, 'triangle');
+      burst(420, 0.5, w + (roger() ? 0.23 : 0), 1100, 0.4); click(w + (roger() ? 0.66 : 0.43));
+    } },
+  soft: { name: 'هادي',
+    keyDown() { tone(660, 70, 0, 0.1); tone(990, 90, 0.075, 0.1); },
+    keyUp() { tone(990, 70, 0, 0.09); tone(660, 90, 0.075, 0.09); },
+    rxOpen() { tone(784, 90, 0, 0.08); },
+    rxClose(w) { if (roger()) { tone(1047, 90, w, 0.08); tone(784, 120, w + 0.095, 0.08); } } },
+  none: { name: 'بدون', keyDown() {}, keyUp() {}, rxOpen() {}, rxClose() {} }
+};
+const soundPack = () => PACKS[store.get('snd', 'classic')] || PACKS.classic;
 const sfx = {
-  keyDown() { click(); burst(70, 0.22, 0.012); tone(1750, 45, 0.09, 0.09, 'square'); },
-  keyUp() { click(); burst(170, 0.32, 0.015); click(0.19); },
-  rxOpen() { burst(110, 0.3); },
-  rxClose(when = 0) {
-    const roger = store.get('roger', true);
-    if (roger) { tone(1250, 70, when, 0.08, 'square'); tone(1660, 90, when + 0.08, 0.08, 'square'); }
-    burst(210, 0.4, when + (roger ? 0.19 : 0), 2100); click(when + (roger ? 0.4 : 0.21));
-  },
+  keyDown() { soundPack().keyDown(); },
+  keyUp() { soundPack().keyUp(); },
+  rxOpen() { soundPack().rxOpen(); },
+  rxClose(when = 0) { soundPack().rxClose(when); },
   deny() { tone(420, 90, 0, 0.12, 'square'); tone(420, 90, 0.13, 0.12, 'square'); },
   ring() { tone(880, 110); tone(1175, 140, 0.13); }
 };
 function playSfx(name, ...args) { stats.sfx.push(name); if (stats.sfx.length > 50) stats.sfx.shift(); try { sfx[name](...args); } catch {} }
+/* يسجّل صوت الاستقبال كأرقام عشان يشغّله الآيفون وهو مقفل */
+async function renderSound(play, seconds) {
+  const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const c = new Off(1, Math.ceil(RATE * seconds), RATE), bus = c.createGain(); bus.connect(c.destination);
+  const noise = c.createBuffer(1, RATE, RATE), d = noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  stage = { c, bus, noise };
+  try { play(); } finally { stage = null; }
+  const pcm = (await c.startRendering()).getChannelData(0);
+  let n = pcm.length; while (n > 1 && Math.abs(pcm[n - 1]) < 1e-4) n--;
+  const out = new Uint8Array(new Int16Array(Array.from(pcm.subarray(0, n), v => Math.max(-1, Math.min(1, v)) * 32767)).buffer);
+  let bin = '';
+  for (let i = 0; i < out.length; i += 8192) bin += String.fromCharCode(...out.subarray(i, i + 8192));
+  return btoa(bin);
+}
 function setHiss(on) {
   if (!ctx) return;
   const g0 = rig();
@@ -315,7 +375,7 @@ const myName = () => store.get('name', '') || 'مستخدم ' + me.code.slice(0,
 
 const pub = (topic, data, opts) => { if (client && client.connected) client.publish(topic, data, opts); };
 const contact = code => contacts.find(c => c.code === code);
-const saveContacts = () => store.set('contacts', contacts);
+const saveContacts = () => { store.set('contacts', contacts); syncNative(); };
 
 async function sendDirect(c, header, audio, topic, opts) {
   pub(topic || `${ROOT}/d/${c.code}`, await sealDirect(unb64(c.pk), { ...header, name: myName() }, audio), opts);
@@ -327,31 +387,43 @@ function publishKey() {
   pub(`${ROOT}/k/${me.code}`, JSON.stringify({ pk: b64(me.pkRaw) }), { retain: true, qos: 1 });
 }
 
-function connect() {
-  if (client) client.end(true);
-  setConn(false);
-  const url = store.get('broker', DEFAULT_BROKER);
-  try {
-    client = mqtt.connect(url, { clientId: 'wt_' + randId(), clean: true, keepalive: 30, reconnectPeriod: 2500, connectTimeout: 10000, queueQoSZero: false, resubscribe: false });
-  } catch { toast('عنوان السيرفر غير صحيح'); return; }
-  const cl = client;
-  cl.on('connect', () => {
-    if (cl !== client) return;
-    setConn(true);
-    cl.subscribe([`${ROOT}/d/${me.code}`, `${ROOT}/r/${me.code}/+`], { qos: 1 });
-    publishKey();
-    if (channel) { cl.subscribe(channel.topic); sendChannel(channel, { t: 'who' }); }
-    contacts.forEach(c => { sendDirect(c, { t: 'ping', ts: Date.now() }); if (!c.ok) sendRequest(c); });
-    groups.forEach(openRoom);
-  });
-  cl.on('close', () => { if (cl === client) setConn(false); });
-  cl.on('error', () => {});
-  let queue = Promise.resolve();
-  cl.on('message', (topic, payload) => {
-    if (cl !== client) return;
-    queue = queue.then(() => handle(topic, new Uint8Array(payload))).catch(() => {});
-  });
+let tower = null;              // {addresses} إذا هذا الجهاز هو البرج
+let linksKey = '';
+const lanUrl = v => /^wss?:\/\//.test(v) ? v : `ws://${v.includes(':') ? v : v + ':' + TOWER_PORT}/mqtt`;
+function linkList() {
+  const list = [];
+  if (store.get('useNet', true)) list.push({ name: 'نت', url: store.get('broker', DEFAULT_BROKER) });
+  if (store.get('useBackup', true)) list.push({ name: 'احتياطي', url: store.get('backup', BACKUP_BROKER) });
+  if (tower) list.push({ name: 'برج', url: `ws://127.0.0.1:${TOWER_PORT}/mqtt` });
+  else if (store.get('lan', '') && lanAllowed) list.push({ name: 'محلي', url: lanUrl(store.get('lan', '')) });
+  return list;
 }
+function connect() {
+  if (client) client.end();
+  let queue = Promise.resolve(), mine = null;
+  const links = linkList();
+  linksKey = JSON.stringify(links);
+  mine = client = createMesh(links, {
+    onState: () => { if (mine === client) setConn(); },
+    onUp: () => {
+      if (mine !== client) return;
+      publishKey();
+      if (channel) sendChannel(channel, { t: 'who' });
+      contacts.forEach(c => { sendDirect(c, { t: 'ping', ts: Date.now() }); if (!c.ok) sendRequest(c); });
+      groups.forEach(openRoom);
+    },
+    onMessage: (topic, payload) => {
+      if (mine !== client) return;
+      queue = queue.then(() => handle(topic, payload)).catch(() => {});
+    }
+  });
+  client.subscribe([`${ROOT}/d/${me.code}`, `${ROOT}/r/${me.code}/+`], { qos: 1 });
+  if (channel) client.subscribe(channel.topic);
+  for (const room of groupRooms.values()) client.subscribe(room.topic);
+  setConn();
+  syncNative();
+}
+const reconnectIfChanged = () => { if (JSON.stringify(linkList()) !== linksKey) connect(); else syncNative(); };
 
 const fresh = h => Math.abs(Date.now() - h.ts) < 10 * 60 * 1000;
 
@@ -464,22 +536,24 @@ async function joinChannel(freqRaw, pass) {
   if (mine !== joining) return;
   leaveChannel();
   channel = ch;
-  if (client && client.connected) { client.subscribe(ch.topic); sendChannel(ch, { t: 'who' }); }
+  if (client) client.subscribe(ch.topic);
+  if (client && client.connected) sendChannel(ch, { t: 'who' });
   store.set('channel', { freq, pass });
   store.set('recent', [{ freq, pass }, ...store.get('recent', []).filter(r => r.freq !== freq || r.pass !== pass)].slice(0, 6));
   $('freq').value = freq; $('pass').value = pass;
-  renderChannel(); renderRecent(); closeSheet();
+  renderChannel(); renderRecent(); closeSheet(); syncNative();
 }
 function leaveChannel() {
   if (!channel) return;
   stopTalk();
   const old = channel; channel = null; members.clear();
-  sendChannel(old, { t: 'bye' }).then(() => client && client.unsubscribe(old.topic));
-  renderChannel(); renderPtt();
+  // لو رجع دخل نفس الموجة قبل ما يخلص الوداع، ما نلغي استقباله
+  sendChannel(old, { t: 'bye' }).then(() => { if (client && !(channel && channel.topic === old.topic)) client.unsubscribe(old.topic); });
+  renderChannel(); renderPtt(); syncNative();
 }
 
 /* ---------- القروبات ---------- */
-const saveGroups = () => store.set('groups', groups);
+const saveGroups = () => { store.set('groups', groups); syncNative(); };
 async function openRoom(g) {
   let room = groupRooms.get(g.id);
   if (!room) {
@@ -487,7 +561,8 @@ async function openRoom(g) {
     room = groupRooms.get(g.id) || { id: g.id, topic: `${ROOT}/g/${g.id}`, key, members: new Map() };
     groupRooms.set(g.id, room);
   }
-  if (client && client.connected) { client.subscribe(room.topic); sendChannel(room, { t: 'who' }); }
+  if (client) client.subscribe(room.topic);
+  if (client && client.connected) sendChannel(room, { t: 'who' });
   return room;
 }
 function sendInvite(g, c) {
@@ -507,6 +582,7 @@ async function createGroup(name, codes) {
 async function onInvite(m) {
   const c = contact(m.code), h = m.h;
   if (!c || !c.ok || !/^[0-9a-f]{24}$/.test(h.gid) || typeof h.gkey !== 'string') return false;
+  if (store.get('left', []).includes(h.gid)) return true;
   if (!groups.some(g => g.id === h.gid)) {
     const g = { id: h.gid, key: h.gkey, name: String(h.gname).slice(0, 30), count: Number(h.count) || 2 };
     groups.push(g); saveGroups();
@@ -521,6 +597,7 @@ function leaveGroup(g) {
   const room = groupRooms.get(g.id);
   if (room) { sendChannel(room, { t: 'bye' }).then(() => client && client.unsubscribe(room.topic)); groupRooms.delete(g.id); }
   groups = groups.filter(x => x.id !== g.id); saveGroups();
+  store.set('left', [g.id, ...store.get('left', [])].slice(0, 50));
   if (selectedGroup === g.id) selectedGroup = null;
   renderGroups();
 }
@@ -545,9 +622,11 @@ function toast(text) {
   $('toast').textContent = text; $('toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3500);
 }
-function setConn(on) {
-  $('conn').textContent = on ? 'متصل' : 'يتصل…';
-  $('conn').className = 'conn ' + (on ? 'on' : 'off');
+function setConn() {
+  const up = client ? client.up() : [];
+  $('conn').textContent = up.length ? 'متصل: ' + up.join(' + ') : linkList().length ? 'يتصل…' : 'ما اخترت طريقة اتصال';
+  $('conn').className = 'conn ' + (up.length ? 'on' : 'off');
+  if ($('linkState')) $('linkState').textContent = up.length ? 'المتصل الآن: ' + up.join(' + ') : 'ما فيه اتصال';
   renderPtt();
 }
 function renderPtt() {
@@ -747,23 +826,14 @@ function bind() {
     catch { const t = el('textarea', { value: text }); document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
     toast('انتسخ الكود');
   };
-  $('settingsBtn').onclick = () => { $('optFx').checked = store.get('fx', true); $('optRoger').checked = store.get('roger', true); $('myName').value = store.get('name', ''); $('broker').value = store.get('broker', DEFAULT_BROKER); $('settings').returnValue = ''; $('settings').showModal(); };
-  $('settings').onclose = () => {
-    const v = $('settings').returnValue;
-    const before = store.get('broker', DEFAULT_BROKER), url = $('broker').value.trim();
-    if (v === 'save') {
-      store.set('name', $('myName').value.trim());
-      store.set('fx', $('optFx').checked); store.set('roger', $('optRoger').checked);
-      if (/^wss?:\/\//.test(url)) store.set('broker', url);
-    } else if (v === 'reset') store.set('broker', DEFAULT_BROKER);
-    if (store.get('broker', DEFAULT_BROKER) !== before) connect();
-  };
+  bindSettings();
 
   const turnVol = () => $('volKnob').style.setProperty('--turn', (-110 + volume * 73) + 'deg');
   turnVol();
   $('volKnob').onclick = () => {
     volume = (volume + 1) % VOLUMES.length; store.set('vol', volume); turnVol();
     rig().master.gain.value = VOLUMES[volume];
+    syncNative();
     click(); tone(1000, 80, 0.03);
     toast('مستوى الصوت ' + VOLUMES[volume] * 100 + '%');
   };
@@ -787,12 +857,142 @@ function bind() {
   // آيفون ما يشغّل الصوت إلا بعد أول لمسة
   addEventListener('pointerdown', () => audioCtx(), { capture: true });
   addEventListener('touchend', () => audioCtx(), { capture: true });
-  addEventListener('visibilitychange', () => {
-    if (document.hidden) { stopTalk(); return; }
-    wakeLock();
-    if (ctx) audioCtx();
-    if (client && !client.connected) client.reconnect();
-  });
+  addEventListener('visibilitychange', () => { if (document.hidden) hidden(); else shown(); });
+}
+/* التطبيق راح للخلفية أو رجع */
+let parked = false;
+function hidden() {
+  stopTalk(); clearTimeout(micTimer); closeMic();
+  // الآيفون يوقّف الصفحة، فالمستقبِل الأصلي هو اللي يستلم
+  if (native && native.kind === 'ios' && store.get('bg', true)) {
+    parked = true;
+    for (const key of [...talkers.keys()]) { clearTimeout(talkers.get(key).timer); talkers.delete(key); }
+    setHiss(false); renderRx();
+    if (client) client.end();
+  }
+}
+function shown() {
+  wakeLock();
+  if (ctx) audioCtx();
+  if (parked) { parked = false; connect(); }
+  else if (client) client.reconnect();
+}
+window.__wtHidden = hidden;
+window.__wtShown = shown;
+
+/* ---------- الشكل ---------- */
+const SKINS = [['black', 'أسود', '#1b1e22'], ['army', 'عسكري', '#4d5532'], ['yellow', 'أصفر', '#f2b705'], ['red', 'أحمر', '#a3202b'], ['blue', 'أزرق', '#1f3c69'], ['white', 'أبيض', '#e6e9ed']];
+const LCDS = [['amber', 'كهرماني', '#ffab2e'], ['green', 'أخضر', '#8fdc5a'], ['blue', 'أزرق', '#49b8ff'], ['white', 'أبيض', '#dfe6ea'], ['red', 'أحمر', '#ff5a4d']];
+function applyLook(skin = store.get('skin', 'black'), lcd = store.get('lcd', 'amber')) {
+  document.body.dataset.skin = skin;
+  document.body.dataset.lcd = lcd;
+}
+
+/* ---------- الجهاز نفسه: أندرويد / ويندوز / آيفون ---------- */
+const native = window.AndroidRadio ? {
+  kind: 'android',
+  background: async on => window.AndroidRadio.setBackground(on),
+  tower: async on => JSON.parse(window.AndroidRadio.tower(on)),
+  battery: () => window.AndroidRadio.askBattery()
+} : window.desktopRadio ? {
+  kind: 'windows',
+  background: on => window.desktopRadio.setBackground(on),
+  tower: on => window.desktopRadio.tower(on)
+} : window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? {
+  kind: 'ios',
+  background: async () => {},
+  sync: cfg => window.Capacitor.nativePromise('Radio', 'sync', { json: JSON.stringify(cfg) })
+} : null;
+const lanAllowed = !!native || location.protocol !== 'https:';
+
+let syncTimer, sounds = null;
+function syncNative() {
+  if (!native || !native.sync || !me) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(async () => {
+    try {
+      const id = store.get('snd', 'classic') + roger();
+      // لو فشل تسجيل الصوت، الاستقبال بالخلفية يشتغل بدونه
+      if (!sounds || sounds.id !== id) sounds = { id, open: await renderSound(() => soundPack().rxOpen(), 0.6).catch(() => ''), close: await renderSound(() => soundPack().rxClose(0), 1.2).catch(() => '') };
+      const rooms = [];
+      if (channel) rooms.push({ topic: channel.topic, key: channel.raw });
+      for (const g of groups) rooms.push({ topic: `${ROOT}/g/${g.id}`, key: g.key });
+      const people = [];
+      for (const c of contacts) people.push({ code: c.code, pk: c.pk, key: await rawKeyFor(c.pk) });
+      await native.sync({
+        enabled: store.get('bg', true), brokers: linkList().map(l => l.url), root: ROOT,
+        code: me.code, pk: b64(me.pkRaw), name: myName(), volume: VOLUMES[volume], fx: store.get('fx', true),
+        rooms, people, open: sounds.open, close: sounds.close
+      });
+    } catch (e) { console.warn('native sync', e); }
+  }, 100);
+}
+
+async function setTower(on) {
+  if (!native || !native.tower) return;
+  let result = null;
+  if (on) result = await native.tower(true);
+  else await native.tower(false);
+  tower = result && result.ok ? result : null;
+  store.set('tower', !!tower);
+  if (on && !tower) toast('ما قدرت أشغّل البرج على هذا الجهاز');
+}
+function showTower() {
+  $('towerInfo').textContent = tower
+    ? (tower.addresses.length ? 'عنوان البرج: ' + tower.addresses.join(' أو ') : 'البرج شغّال — وصّل الجهاز بشبكة واي فاي أو نقطة اتصال عشان يطلع العنوان')
+    : '';
+}
+
+function chips(box, items, current, onPick) {
+  box.replaceChildren(...items.map(([id, name, color]) => {
+    const b = el('button', { type: 'button', className: 'chip' + (id === current ? ' on' : ''), onclick: () => {
+      for (const other of box.children) other.classList.remove('on');
+      b.classList.add('on'); onPick(id);
+    } });
+    if (color) b.append(el('i', { style: 'background:' + color }));
+    b.append(name);
+    b.dataset.id = id;
+    return b;
+  }));
+}
+function bindSettings() {
+  let pick = {};
+  $('settingsBtn').onclick = () => {
+    pick = { skin: store.get('skin', 'black'), lcd: store.get('lcd', 'amber'), snd: store.get('snd', 'classic') };
+    chips($('skinPick'), SKINS, pick.skin, id => { pick.skin = id; applyLook(pick.skin, pick.lcd); });
+    chips($('lcdPick'), LCDS, pick.lcd, id => { pick.lcd = id; applyLook(pick.skin, pick.lcd); });
+    chips($('sndPick'), Object.entries(PACKS).map(([id, p]) => [id, p.name]), pick.snd, id => {
+      pick.snd = id;
+      const p = PACKS[id]; audioCtx(); p.keyDown(); setTimeout(() => p.keyUp(), 350); setTimeout(() => p.rxClose(0), 900);
+    });
+    $('optFx').checked = store.get('fx', true); $('optRoger').checked = roger(); $('myName').value = store.get('name', '');
+    $('broker').value = store.get('broker', DEFAULT_BROKER);
+    $('optNet').checked = store.get('useNet', true); $('optBackup').checked = store.get('useBackup', true);
+    $('lan').value = store.get('lan', ''); $('lanRow').hidden = !lanAllowed;
+    $('towerRow').hidden = !(native && native.tower); $('optTower').checked = !!tower; showTower();
+    $('bgRow').hidden = !native; $('optBg').checked = store.get('bg', true);
+    $('batteryBtn').hidden = !(native && native.battery);
+    $('bgHint').textContent = !native ? '' : native.kind === 'windows' ? 'زر الإغلاق يخفي التطبيق جنب الساعة ويبقى يستقبل.' : 'تسمع والشاشة مقفلة. الإرسال يحتاج تفتح التطبيق. لو الجوال مطفي أو سكّرت التطبيق من قائمة التطبيقات ما يوصلك شي.';
+    setConn();
+    $('settings').returnValue = ''; $('settings').showModal();
+  };
+  $('optTower').onchange = async () => { await setTower($('optTower').checked); $('optTower').checked = !!tower; showTower(); reconnectIfChanged(); };
+  $('batteryBtn').onclick = () => native.battery();
+  $('settings').onclose = () => {
+    const v = $('settings').returnValue, url = $('broker').value.trim();
+    if (v === 'save') {
+      store.set('name', $('myName').value.trim());
+      store.set('fx', $('optFx').checked); store.set('roger', $('optRoger').checked);
+      store.set('skin', pick.skin); store.set('lcd', pick.lcd); store.set('snd', pick.snd);
+      store.set('useNet', $('optNet').checked); store.set('useBackup', $('optBackup').checked);
+      store.set('lan', latinDigits($('lan').value).replace(/\s/g, ''));
+      if (native) { store.set('bg', $('optBg').checked); native.background($('optBg').checked); }
+      if (/^wss?:\/\//.test(url)) store.set('broker', url);
+    } else if (v === 'reset') store.set('broker', DEFAULT_BROKER);
+    applyLook();
+    setHiss(talkers.size > 0);
+    reconnectIfChanged();
+  };
 }
 let lock = null;
 async function wakeLock() { try { if (!lock || lock.released) lock = await navigator.wakeLock.request('screen'); } catch {} }
@@ -801,8 +1001,10 @@ async function init() {
   if (!window.crypto || !crypto.subtle) { document.body.textContent = 'لازم تفتح التطبيق عبر رابط https'; return; }
   await loadIdentity();
   $('myCode').textContent = prettyCode(me.code);
-  bind(); renderContacts(); renderGroups(); renderRecent();
+  applyLook(); bind(); renderContacts(); renderGroups(); renderRecent();
   if (!store.get('name', '')) $('welcome').showModal();
+  if (native && native.background) native.background(store.get('bg', true));
+  if (store.get('tower', false)) await setTower(true);
   connect();
   const last = store.get('channel');
   if (last) joinChannel(last.freq, last.pass);
