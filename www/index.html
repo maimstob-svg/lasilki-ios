@@ -44,6 +44,7 @@
       <span id="stateText">جاهز</span>
       <span class="battery"><i></i></span>
     </div>
+    <div id="dial" class="dial" dir="ltr" aria-hidden="true"><span>88</span><span>100</span><span>200</span><span>300</span><span>400</span><i></i></div>
     <div id="lcdFreq" class="lcd-freq" dir="ltr"></div>
     <div id="rx" class="rx"></div>
     <div id="chInfo" class="lcd-info"></div>
@@ -116,12 +117,14 @@
     <label>اسمك اللي يظهر للناس<input id="myName" maxlength="24" autocomplete="off"></label>
 
     <fieldset><legend>الشكل</legend>
+      <span class="muted">شكل الراديو</span><div id="modelPick" class="swatches"></div>
       <span class="muted">لون الجهاز</span><div id="skinPick" class="swatches"></div>
       <span class="muted">لون الشاشة</span><div id="lcdPick" class="swatches"></div>
     </fieldset>
 
     <fieldset><legend>الصوت</legend>
       <div id="sndPick" class="swatches"></div>
+      <button type="button" id="recordBtn" class="ghost" hidden>سجّل صوتك (ثانية ونص)</button>
       <label class="check"><input type="checkbox" id="optFx">صوت راديو على الكلام المستقبَل</label>
       <label class="check"><input type="checkbox" id="optRoger">صفير نهاية الكلام (Roger)</label>
     </fieldset>

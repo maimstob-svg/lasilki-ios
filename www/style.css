@@ -168,5 +168,78 @@ dialog button.chip.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
 .chip i{width:13px;height:13px;border-radius:50%;border:1px solid #ffffff59;flex:none}
 .towerinfo{margin-top:6px;font-size:13px;color:var(--acc);user-select:all;-webkit-user-select:all}
 .towerinfo:empty{display:none}
-.row.save{position:sticky;bottom:-18px;background:var(--card);padding:10px 0}
+.row.save{position:sticky;bottom:0;background:var(--card);padding:10px 0 2px}
 body:is([data-skin=army],[data-skin=red],[data-skin=blue]) :is(.conn,.knob small,.ptthint,.gear){color:#eef1f4}
+
+/* ================= أشكال الراديو ================= */
+.dial{display:none}
+
+/* ---------- سيارة: واجهة معدنية، سماعة بشرايح، زر عريض ---------- */
+[data-model=car] .antenna{display:none}
+[data-model=car] .radio{margin-top:10px;border-radius:14px;
+  background:radial-gradient(circle at 11px 11px,#0009 0 3px,#ffffff55 3.5px 4.5px,#0000 5px),radial-gradient(circle at calc(100% - 11px) 11px,#0009 0 3px,#ffffff55 3.5px 4.5px,#0000 5px),radial-gradient(circle at 11px calc(100% - 11px),#0009 0 3px,#ffffff55 3.5px 4.5px,#0000 5px),radial-gradient(circle at calc(100% - 11px) calc(100% - 11px),#0009 0 3px,#ffffff55 3.5px 4.5px,#0000 5px),repeating-linear-gradient(90deg,#ffffff0a 0 1px,#0000 1px 3px),linear-gradient(180deg,var(--s1),var(--s2) 45%,var(--s3))}
+[data-model=car] .display{border-radius:10px}
+[data-model=car] .glass{border-radius:5px}
+[data-model=car] .tab{border-radius:5px}
+[data-model=car] .grille{border-radius:10px;background:repeating-linear-gradient(#050607 0 7px,#2b3036 7px 9px,#14171a 9px 13px);box-shadow:inset 0 3px 10px #000,0 0 0 2px #ffffff1c}
+[data-model=car] .grille svg{display:none}
+[data-model=car][data-state=rx] .grille{box-shadow:inset 0 0 30px #2ee59d88,0 0 0 2px var(--ok)}
+[data-model=car] .pttwrap{align-items:stretch;text-align:center}
+[data-model=car] #ptt{width:100%;height:clamp(64px,13vh,100px);border-radius:14px;flex-direction:row;gap:14px}
+[data-model=car] #ptt .big{width:34px;height:34px}
+
+/* ---------- خشبي قديم: خشب، قرص بمؤشر، قماش سماعة، نحاس ---------- */
+body[data-model=vintage][data-skin=black]{--s1:#9a6534;--s2:#6e431f;--s3:#4a2b12}
+[data-model=vintage] .antenna{top:-26px;right:25%;left:25%;width:auto;height:40px;background:none;box-shadow:none;border:8px solid #3a2414;border-bottom:0;border-radius:30px 30px 0 0}
+[data-model=vintage] .antenna i,[data-model=vintage] .antenna::after{display:none}
+[data-model=vintage] .radio{margin-top:28px;border-radius:70px 70px 22px 22px;
+  background:repeating-linear-gradient(94deg,#0000 0 9px,#0000001f 9px 11px,#ffffff0b 11px 17px,#0000001a 17px 26px),linear-gradient(175deg,var(--s1),var(--s2) 45%,var(--s3));
+  box-shadow:inset 0 0 0 3px #c99a4a,inset 0 0 0 6px #3a2414,inset 0 -10px 18px #000a,0 24px 60px #000c}
+[data-model=vintage] header{padding:6px 8px 0}
+[data-model=vintage] h1{font-family:Georgia,"Times New Roman",serif;font-style:italic;letter-spacing:3px;background:linear-gradient(#ffe7a8,#c99a4a);-webkit-background-clip:text;background-clip:text}
+[data-model=vintage] :is(.conn,.knob small,.ptthint,.gear){color:#ffe7bd}
+[data-model=vintage] .knob{background:radial-gradient(circle at 38% 30%,#fff1c4,#d7a94f 38%,#8a6420 60%,transparent 61%),repeating-conic-gradient(#5c3f10 0 7deg,#c99a4a 7deg 12deg)}
+[data-model=vintage] .knob i::after{background:#3a2414;box-shadow:none}
+[data-model=vintage] .display{border-radius:14px;background:linear-gradient(#e2bd72,#8a6420)}
+[data-model=vintage] .glass{border-radius:8px;--ink:#3b2408;background:radial-gradient(120% 100% at 50% 0,#fff7dd,#f2dfae 60%,#d9bd80);box-shadow:inset 0 0 20px #8a642088}
+[data-model=vintage] .dial{display:flex;position:relative;justify-content:space-between;margin-top:5px;padding:0 4px 9px;font:700 10px Georgia,serif;
+  background:repeating-linear-gradient(90deg,var(--ink) 0 1px,#0000 1px 7px) bottom/100% 6px no-repeat}
+[data-model=vintage] .dial i{position:absolute;top:-2px;bottom:-2px;left:var(--needle,50%);width:2.5px;background:#c1121f;transition:left .5s}
+[data-model=vintage] .lcd-freq{height:clamp(30px,5.5vh,46px);margin:4px 0 2px}
+[data-model=vintage] .meter{height:5px;margin-top:4px}
+[data-model=vintage] .tab{color:#3a2414;background:linear-gradient(#fbf0d0,#d9bd80);box-shadow:0 4px 0 #3a2414,0 6px 8px #0008,inset 0 1px 0 #fff}
+[data-model=vintage] .tab.active{color:#9b1c13}
+[data-model=vintage] .grille{border-radius:90px 90px 14px 14px;border:5px solid #3a2414;
+  background:repeating-linear-gradient(90deg,#0000 0 30px,#4a2b12 30px 38px),repeating-linear-gradient(0deg,#0000001f 0 2px,#0000 2px 4px),repeating-linear-gradient(90deg,#c8ad76 0 2px,#a98d58 2px 4px)}
+[data-model=vintage] .grille svg{display:none}
+[data-model=vintage][data-state=rx] .grille{box-shadow:inset 0 0 36px #1f8a4c,0 0 16px #2ee59d88}
+[data-model=vintage] #ptt:not(.tx):not(.busy):not(:disabled){color:#3a2414;background:radial-gradient(circle at 50% 28%,#fffaf0,#f0e0b8 50%,#c9ad72)}
+[data-model=vintage] #ptt{box-shadow:0 0 0 5px #3a2414,0 0 0 10px #c99a4a,0 0 0 12px #3a2414,0 12px 24px 8px #000b,inset 0 3px 3px #fff8}
+[data-model=vintage] #ptt.tx{box-shadow:0 0 0 5px #3a2414,0 0 0 10px #ff3b52,0 0 44px 14px #ff3b5277}
+
+/* ---------- عصري: زجاج مسطّح، أرقام مضيئة، حلقات صوت ---------- */
+[data-model=modern] .antenna{display:none}
+[data-model=modern] .radio{margin-top:10px;border-radius:30px;background:linear-gradient(170deg,color-mix(in srgb,var(--s1) 55%,#0b0d10),#0b0d10 55%,color-mix(in srgb,var(--s3) 45%,#0b0d10));box-shadow:inset 0 0 0 1px #ffffff1f,0 24px 60px #000c}
+[data-model=modern] :is(.conn,.knob small,.ptthint,.gear){color:#aeb7c1}
+[data-model=modern] h1{background:linear-gradient(#fff,#aeb7c1);-webkit-background-clip:text;background-clip:text}
+[data-model=modern] .knob{background:#ffffff12;box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--acc) 55%,#0000)}
+[data-model=modern] .display{background:none;box-shadow:none;padding:0}
+[data-model=modern] .glass{--ink:var(--acc);border-radius:18px;background:#ffffff0c;box-shadow:inset 0 0 0 1px #ffffff1a}
+[data-model=modern] .glass::after{display:none}
+[data-model=modern] .lcd-freq svg{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--acc) 70%,#0000))}
+[data-model=modern] .tab{background:#ffffff10;box-shadow:none;border-radius:999px}
+[data-model=modern] .tab:is(:active,.active){transform:none;background:color-mix(in srgb,var(--acc) 22%,#0000)}
+[data-model=modern] .grille{background:repeating-radial-gradient(circle closest-side,#0000 0 17%,color-mix(in srgb,var(--acc) 30%,#0000) 17.6% 18.6%,#0000 19.2% 22%);opacity:.8;-webkit-mask-image:radial-gradient(circle closest-side,#000 97%,#0000 100%);mask-image:radial-gradient(circle closest-side,#000 97%,#0000 100%)}
+[data-model=modern] .grille svg{display:none}
+[data-model=modern][data-state=rx] .grille{animation:speak .3s ease-in-out infinite alternate;filter:drop-shadow(0 0 10px var(--ok))}
+[data-model=modern] #ptt{box-shadow:0 0 0 8px color-mix(in srgb,var(--acc) 25%,#0000),0 0 0 18px color-mix(in srgb,var(--acc) 10%,#0000);background:var(--acc);color:var(--ink)}
+[data-model=modern] #ptt:disabled{background:#2a2f36;color:#767e88;box-shadow:0 0 0 8px #ffffff0d}
+[data-model=modern] #ptt.tx{background:#ff3b52;color:#fff;box-shadow:0 0 0 10px #ff3b5255,0 0 0 24px #ff3b5222}
+[data-model=modern] #ptt.busy{background:#2ee59d;color:#022b1b}
+
+@media (max-height:640px){
+  [data-model=car] #ptt{height:58px}
+  [data-model=vintage] .radio{margin-top:22px;border-radius:44px 44px 18px 18px}
+  [data-model=vintage] .antenna{height:30px;top:-20px}
+  [data-model=vintage] .dial{display:none}
+}

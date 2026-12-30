@@ -214,8 +214,59 @@ const PACKS = {
     keyUp() { tone(990, 70, 0, 0.09); tone(660, 90, 0.075, 0.09); },
     rxOpen() { tone(784, 90, 0, 0.08); },
     rxClose(w) { if (roger()) { tone(1047, 90, w, 0.08); tone(784, 120, w + 0.095, 0.08); } } },
+  space: { name: 'فضاء',
+    keyDown() { tone(2525, 250, 0, 0.09); },
+    keyUp() { tone(2475, 250, 0, 0.09); burst(90, 0.2, 0.26, 2400); },
+    rxOpen() { burst(80, 0.18, 0, 2400); },
+    rxClose(w) { if (roger()) tone(2475, 250, w, 0.08); burst(130, 0.28, w + (roger() ? 0.26 : 0), 2400); } },
+  bell: { name: 'جرس',
+    keyDown() { tone(1568, 110, 0, 0.1, 'triangle'); },
+    keyUp() { tone(1047, 160, 0, 0.1, 'triangle'); },
+    rxOpen() { tone(1319, 100, 0, 0.09, 'triangle'); },
+    rxClose(w) { if (roger()) { tone(1568, 100, w, 0.09, 'triangle'); tone(1319, 100, w + 0.11, 0.09, 'triangle'); tone(1047, 220, w + 0.22, 0.09, 'triangle'); } } },
+  robot: { name: 'آلي',
+    keyDown() { [600, 900, 1300, 1800].forEach((f, i) => tone(f, 30, i * 0.035, 0.08, 'square')); },
+    keyUp() { [1800, 1300, 900, 600].forEach((f, i) => tone(f, 30, i * 0.035, 0.08, 'square')); },
+    rxOpen() { tone(1300, 40, 0, 0.07, 'sawtooth'); tone(1900, 40, 0.05, 0.07, 'sawtooth'); },
+    rxClose(w) { if (roger()) [900, 1500, 700].forEach((f, i) => tone(f, 55, w + i * 0.065, 0.08, 'square')); } },
+  mine: { name: 'صوتي',
+    keyDown() { click(); burst(50, 0.18, 0.012); },
+    keyUp() { click(); playClip(0.02); },
+    rxOpen() { burst(110, 0.3); },
+    rxClose(w) { const long = roger() ? playClip(w) : 0; burst(150, 0.32, w + long, 2100); click(w + long + 0.16); } },
   none: { name: 'بدون', keyDown() {}, keyUp() {}, rxOpen() {}, rxClose() {} }
 };
+/* الصوت اللي سجّله المستخدم: قطع ADPCM محفوظة على الجهاز */
+function clipSamples() {
+  const parts = store.get('myClip', []).map(p => decode(unb64(p)));
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+function playClip(when) {
+  const samples = clipSamples();
+  if (!samples.length) return 0;
+  const { c, bus } = deck(), b = c.createBuffer(1, samples.length, RATE), src = c.createBufferSource();
+  b.getChannelData(0).set(samples); src.buffer = b; src.connect(bus); src.start(c.currentTime + when);
+  return b.duration;
+}
+async function recordClip() {
+  if (tx) return false;
+  const parts = [];
+  const mine = { live: false, pcm: new Int16Array(CHUNK), n: 0, st: { p: 0, i: 0 }, send: (h, audio) => { if (h.t === 'a' && parts.length < 8) parts.push(b64(audio)); } };
+  tx = mine; audioCtx();
+  try { await openMic(); }
+  catch { tx = null; toast('ما قدرت أفتح المايك'); return false; }
+  if (tx !== mine) return false;
+  mine.live = true;
+  await new Promise(r => setTimeout(r, 1500));
+  if (tx !== mine) return false;          // انقطع (مثلا التطبيق راح للخلفية)
+  flush(); tx = null; closeMic(); renderPtt();
+  if (!parts.length) return false;
+  store.set('myClip', parts); store.set('clipId', Date.now());
+  return true;
+}
 const soundPack = () => PACKS[store.get('snd', 'classic')] || PACKS.classic;
 const sfx = {
   keyDown() { soundPack().keyDown(); },
@@ -680,6 +731,11 @@ function renderLcd(tg) {
     if (g) { big = g.name; info = `${g.count} أعضاء • متصل معك: ${room ? room.members.size : 0}`; }
   }
   $('modeTag').textContent = tag;
+  // مؤشر القرص في الراديو القديم
+  const f = parseFloat(big);
+  const base = Number.isFinite(f) ? Math.floor(f / 100) * 100 : 400;
+  $('dial').querySelectorAll('span').forEach((n, i) => { n.textContent = base + i * 25; });
+  $('dial').style.setProperty('--needle', (Number.isFinite(f) ? 4 + (f - base) * 0.92 : 50) + '%');
   showBig(big);
   $('chInfo').textContent = info;
   $('target').textContent = tg ? 'بتكلّم: ' + tg.label : '';
@@ -883,7 +939,9 @@ window.__wtShown = shown;
 /* ---------- الشكل ---------- */
 const SKINS = [['black', 'أسود', '#1b1e22'], ['army', 'عسكري', '#4d5532'], ['yellow', 'أصفر', '#f2b705'], ['red', 'أحمر', '#a3202b'], ['blue', 'أزرق', '#1f3c69'], ['white', 'أبيض', '#e6e9ed']];
 const LCDS = [['amber', 'كهرماني', '#ffab2e'], ['green', 'أخضر', '#8fdc5a'], ['blue', 'أزرق', '#49b8ff'], ['white', 'أبيض', '#dfe6ea'], ['red', 'أحمر', '#ff5a4d']];
-function applyLook(skin = store.get('skin', 'black'), lcd = store.get('lcd', 'amber')) {
+const MODELS = [['handheld', 'يدوي'], ['car', 'سيارة'], ['vintage', 'خشبي قديم'], ['modern', 'عصري']];
+function applyLook(skin = store.get('skin', 'black'), lcd = store.get('lcd', 'amber'), model = store.get('model', 'handheld')) {
+  document.body.dataset.model = model;
   document.body.dataset.skin = skin;
   document.body.dataset.lcd = lcd;
 }
@@ -911,9 +969,9 @@ function syncNative() {
   clearTimeout(syncTimer);
   syncTimer = setTimeout(async () => {
     try {
-      const id = store.get('snd', 'classic') + roger();
+      const id = store.get('snd', 'classic') + roger() + store.get('clipId', 0);
       // لو فشل تسجيل الصوت، الاستقبال بالخلفية يشتغل بدونه
-      if (!sounds || sounds.id !== id) sounds = { id, open: await renderSound(() => soundPack().rxOpen(), 0.6).catch(() => ''), close: await renderSound(() => soundPack().rxClose(0), 1.2).catch(() => '') };
+      if (!sounds || sounds.id !== id) sounds = { id, open: await renderSound(() => soundPack().rxOpen(), 0.6).catch(() => ''), close: await renderSound(() => soundPack().rxClose(0), 2.2).catch(() => '') };
       const rooms = [];
       if (channel) rooms.push({ topic: channel.topic, key: channel.raw });
       for (const g of groups) rooms.push({ topic: `${ROOT}/g/${g.id}`, key: g.key });
@@ -958,13 +1016,25 @@ function chips(box, items, current, onPick) {
 function bindSettings() {
   let pick = {};
   $('settingsBtn').onclick = () => {
-    pick = { skin: store.get('skin', 'black'), lcd: store.get('lcd', 'amber'), snd: store.get('snd', 'classic') };
-    chips($('skinPick'), SKINS, pick.skin, id => { pick.skin = id; applyLook(pick.skin, pick.lcd); });
-    chips($('lcdPick'), LCDS, pick.lcd, id => { pick.lcd = id; applyLook(pick.skin, pick.lcd); });
+    pick = { model: store.get('model', 'handheld'), skin: store.get('skin', 'black'), lcd: store.get('lcd', 'amber'), snd: store.get('snd', 'classic') };
+    const preview = () => applyLook(pick.skin, pick.lcd, pick.model);
+    chips($('modelPick'), MODELS, pick.model, id => { pick.model = id; preview(); });
+    chips($('skinPick'), SKINS, pick.skin, id => { pick.skin = id; preview(); });
+    chips($('lcdPick'), LCDS, pick.lcd, id => { pick.lcd = id; preview(); });
     chips($('sndPick'), Object.entries(PACKS).map(([id, p]) => [id, p.name]), pick.snd, id => {
       pick.snd = id;
-      const p = PACKS[id]; audioCtx(); p.keyDown(); setTimeout(() => p.keyUp(), 350); setTimeout(() => p.rxClose(0), 900);
+      showRecord();
+      if (id === 'mine' && !store.get('myClip', []).length) return toast('اضغط «سجّل صوتك» أول');
+      const p = PACKS[id]; audioCtx(); p.keyDown(); setTimeout(() => p.keyUp(), 350); setTimeout(() => p.rxClose(0), id === 'mine' ? 2200 : 900);
     });
+    const showRecord = () => { $('recordBtn').hidden = pick.snd !== 'mine'; };
+    showRecord();
+    $('recordBtn').onclick = async () => {
+      $('recordBtn').disabled = true; $('recordBtn').textContent = 'تكلّم الآن…';
+      const ok = await recordClip();
+      $('recordBtn').disabled = false; $('recordBtn').textContent = 'سجّل صوتك (ثانية ونص)';
+      if (ok) { audioCtx(); playClip(0.2); toast('انحفظ صوتك'); }
+    };
     $('optFx').checked = store.get('fx', true); $('optRoger').checked = roger(); $('myName').value = store.get('name', '');
     $('broker').value = store.get('broker', DEFAULT_BROKER);
     $('optNet').checked = store.get('useNet', true); $('optBackup').checked = store.get('useBackup', true);
@@ -983,7 +1053,7 @@ function bindSettings() {
     if (v === 'save') {
       store.set('name', $('myName').value.trim());
       store.set('fx', $('optFx').checked); store.set('roger', $('optRoger').checked);
-      store.set('skin', pick.skin); store.set('lcd', pick.lcd); store.set('snd', pick.snd);
+      store.set('model', pick.model); store.set('skin', pick.skin); store.set('lcd', pick.lcd); store.set('snd', pick.snd);
       store.set('useNet', $('optNet').checked); store.set('useBackup', $('optBackup').checked);
       store.set('lan', latinDigits($('lan').value).replace(/\s/g, ''));
       if (native) { store.set('bg', $('optBg').checked); native.background($('optBg').checked); }
