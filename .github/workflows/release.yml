@@ -22,6 +22,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create v1.4 Lasilki-iOS.ipa --repo "$GITHUB_REPOSITORY" \
-            --target e56996b16ae2d989fda6e4cd1c6e97b1a07d7d08 \
+            --target e56996b31decc1867b8eec713478b7ecedfdc0f1 \
             --title "Lasilki 1.4 - iPhone" \
             --notes "ملف الآيفون (غير موقّع): يتثبّت من الكمبيوتر باستخدام Sideloadly. جديد: أشكال راديو وأصوات أكثر."
