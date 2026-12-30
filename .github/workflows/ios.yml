@@ -2,6 +2,8 @@ name: Build iPhone app
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   ipa:
     runs-on: macos-26-intel
@@ -40,3 +42,15 @@ jobs:
         with:
           name: Lasilki-iOS
           path: Lasilki-iOS.ipa
+      - name: Publish the release (only on ios-build)
+        if: github.ref == 'refs/heads/ios-build'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          gh release create "v$V" Lasilki-iOS.ipa --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Lasilki $V - iPhone" \
+            --notes "ملف الآيفون (غير موقّع): يتثبّت من الكمبيوتر باستخدام Sideloadly." \
+            || echo "release step failed (likely a repo permission/tag-protection setting) — see job log"
+
